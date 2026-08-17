@@ -10,10 +10,10 @@ struct ContentView: View {
     @State private var isFinished = false
     @State private var pulse = false
 
-    // Time pickers (as strings so user can type)
-    @State private var hoursText: String = "00"
-    @State private var minutesText: String = "05"
-    @State private var secondsText: String = "00"
+    // Time pickers
+    @State private var selectedHours: Int = 1
+    @State private var selectedMinutes: Int = 0
+    @State private var selectedSeconds: Int = 0
 
     // UI modes
     @State private var isCompact = false
@@ -261,6 +261,80 @@ struct ContentView: View {
                 window.backgroundColor = transparent ? .clear : NSColor.windowBackgroundColor
             }
         }
+    }
+}
+
+// MARK: - Compact Timer View
+struct CompactTimerView: View {
+    let remainingSeconds: Int
+    let isRunning: Bool
+    let isFinished: Bool
+    let pulse: Bool
+    let onStartPause: () -> Void
+    let onReset: () -> Void
+    let onExpand: () -> Void
+
+    private var timeString: String {
+        let h = remainingSeconds / 3600
+        let m = (remainingSeconds % 3600) / 60
+        let s = remainingSeconds % 60
+        if h > 0 {
+            return String(format: "%02d:%02d:%02d", h, m, s)
+        } else {
+            return String(format: "%02d:%02d", m, s)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Expand button
+            Button(action: onExpand) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(6)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .help("Expand to full view")
+
+            // Digital countdown
+            Text(timeString)
+                .font(.system(size: 28, weight: .light, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(isFinished ? Color.red : Color.primary)
+                .scaleEffect(pulse ? 1.05 : 1.0)
+                .animation(.easeInOut(duration: 0.55), value: pulse)
+                .frame(minWidth: 80)
+
+            Spacer(minLength: 4)
+
+            // Reset
+            Button(action: onReset) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(6)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .help("Reset")
+            .disabled(isRunning && remainingSeconds > 0)
+
+            // Start / Pause
+            Button(action: onStartPause) {
+                Image(systemName: isRunning ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(8)
+                    .background(Circle().fill(isRunning ? Color.orange : Color.accentColor))
+            }
+            .buttonStyle(.plain)
+            .help(isRunning ? "Pause" : "Start")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minWidth: 260)
     }
 }
 
