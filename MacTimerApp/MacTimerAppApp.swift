@@ -8,8 +8,8 @@ struct MacTimerAppApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .frame(minWidth: 380, minHeight: 520)
-                .frame(idealWidth: 440, idealHeight: 640)
+                // Allow very small size when compact; ContentView resizes the window itself
+                .frame(minWidth: 160, minHeight: 44)
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
@@ -31,6 +31,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 window.titleVisibility = .hidden
                 window.styleMask.insert(.fullSizeContentView)
                 window.isMovableByWindowBackground = true
+                // Start at full size
+                window.setContentSize(NSSize(width: 440, height: 640))
+                window.center()
             }
         }
     }

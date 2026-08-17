@@ -11,8 +11,8 @@ struct ContentView: View {
     @State private var pulse = false
 
     // Time pickers
-    @State private var selectedHours: Int = 1
-    @State private var selectedMinutes: Int = 0
+    @State private var selectedHours: Int = 0
+    @State private var selectedMinutes: Int = 5
     @State private var selectedSeconds: Int = 0
 
     // UI modes
@@ -45,7 +45,7 @@ struct ContentView: View {
             }
 
             if isCompact {
-                // ── Compact Mode: only digital countdown ──
+                // ── Compact Mode: tiny floating bar ──
                 CompactTimerView(
                     remainingSeconds: remainingSeconds,
                     isRunning: isRunning,
@@ -59,6 +59,7 @@ struct ContentView: View {
                         }
                     }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 // ── Full Mode ──
                 VStack(spacing: 18) {
@@ -168,6 +169,10 @@ struct ContentView: View {
             remainingSeconds = totalSeconds
             applyFloating(isFloating)
             applyTransparency(isTransparent)
+            resizeWindow(compact: isCompact)
+        }
+        .onChange(of: isCompact) { compact in
+            resizeWindow(compact: compact)
         }
         .alert("Time's Up!", isPresented: $isFinished) {
             Button("OK", role: .cancel) {
@@ -262,6 +267,46 @@ struct ContentView: View {
             }
         }
     }
+
+    /// Shrink to a tiny floating bar when compact; restore full size when expanded.
+    private func resizeWindow(compact: Bool) {
+        DispatchQueue.main.async {
+            guard let window = NSApplication.shared.windows.first else { return }
+
+            let compactSize = NSSize(width: 220, height: 48)
+            let fullSize = NSSize(width: 440, height: 640)
+
+            if compact {
+                // Allow tiny size
+                window.minSize = compactSize
+                window.maxSize = NSSize(width: 400, height: 80)
+                // Keep top-left corner roughly in place so it doesn't jump around
+                let frame = window.frame
+                let newOrigin = NSPoint(
+                    x: frame.origin.x,
+                    y: frame.origin.y + frame.size.height - compactSize.height
+                )
+                window.setFrame(
+                    NSRect(origin: newOrigin, size: compactSize),
+                    display: true,
+                    animate: true
+                )
+            } else {
+                window.minSize = NSSize(width: 380, height: 520)
+                window.maxSize = NSSize(width: 10000, height: 10000)
+                let frame = window.frame
+                let newOrigin = NSPoint(
+                    x: frame.origin.x,
+                    y: frame.origin.y + frame.size.height - fullSize.height
+                )
+                window.setFrame(
+                    NSRect(origin: newOrigin, size: fullSize),
+                    display: true,
+                    animate: true
+                )
+            }
+        }
+    }
 }
 
 // MARK: - Compact Timer View
@@ -286,13 +331,13 @@ struct CompactTimerView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             // Expand button
             Button(action: onExpand) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(6)
+                    .frame(width: 22, height: 22)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
@@ -300,21 +345,21 @@ struct CompactTimerView: View {
 
             // Digital countdown
             Text(timeString)
-                .font(.system(size: 28, weight: .light, design: .monospaced))
+                .font(.system(size: 18, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(isFinished ? Color.red : Color.primary)
-                .scaleEffect(pulse ? 1.05 : 1.0)
+                .scaleEffect(pulse ? 1.06 : 1.0)
                 .animation(.easeInOut(duration: 0.55), value: pulse)
-                .frame(minWidth: 80)
+                .frame(minWidth: 54)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             // Reset
             Button(action: onReset) {
                 Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(6)
+                    .frame(width: 22, height: 22)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
@@ -324,17 +369,17 @@ struct CompactTimerView: View {
             // Start / Pause
             Button(action: onStartPause) {
                 Image(systemName: isRunning ? "pause.fill" : "play.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(8)
+                    .frame(width: 24, height: 24)
                     .background(Circle().fill(isRunning ? Color.orange : Color.accentColor))
             }
             .buttonStyle(.plain)
             .help(isRunning ? "Pause" : "Start")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minWidth: 260)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
