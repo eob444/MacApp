@@ -57,6 +57,11 @@ struct ContentView: View {
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
                             isCompact = false
                         }
+                    },
+                    onScrollDelta: { delta in
+                        // Scroll only adjusts time when not running
+                        guard !isRunning else { return }
+                        adjustTimeByScroll(delta: delta)
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,7 +121,7 @@ struct ContentView: View {
                         pulse: pulse
                     )
 
-                    // Time setters
+                    // Time setters (keyboard + arrows)
                     if !isRunning {
                         TimePickerView(
                             hours: $selectedHours,
@@ -190,6 +195,19 @@ struct ContentView: View {
     private func updateTotalFromPickers() {
         totalSeconds = selectedHours * 3600 + selectedMinutes * 60 + selectedSeconds
         remainingSeconds = totalSeconds
+    }
+
+    /// Scroll up = add time, scroll down = subtract (1 second per notch by default)
+    private func adjustTimeByScroll(delta: CGFloat) {
+        // Positive delta (scroll up) increases time
+        let step = delta > 0 ? 1 : -1
+        var newTotal = totalSeconds + step
+        newTotal = max(0, min(newTotal, 23 * 3600 + 59 * 60 + 59))
+        totalSeconds = newTotal
+        remainingSeconds = newTotal
+        selectedHours = newTotal / 3600
+        selectedMinutes = (newTotal % 3600) / 60
+        selectedSeconds = newTotal % 60
     }
 
     private func toggleStartPause() {
@@ -277,10 +295,8 @@ struct ContentView: View {
             let fullSize = NSSize(width: 440, height: 640)
 
             if compact {
-                // Allow tiny size
                 window.minSize = compactSize
                 window.maxSize = NSSize(width: 400, height: 80)
-                // Keep top-left corner roughly in place so it doesn't jump around
                 let frame = window.frame
                 let newOrigin = NSPoint(
                     x: frame.origin.x,
@@ -318,6 +334,7 @@ struct CompactTimerView: View {
     let onStartPause: () -> Void
     let onReset: () -> Void
     let onExpand: () -> Void
+    let onScrollDelta: (CGFloat) -> Void
 
     private var timeString: String {
         let h = remainingSeconds / 3600
@@ -331,8 +348,8 @@ struct CompactTimerView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            // Expand button
+        HStack(spacing: 6) {
+            // Expand button (left)
             Button(action: onExpand) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 10, weight: .medium))
@@ -343,16 +360,15 @@ struct CompactTimerView: View {
             .buttonStyle(.plain)
             .help("Expand to full view")
 
-            // Digital countdown
+            // Digital countdown — centered in remaining space
             Text(timeString)
                 .font(.system(size: 18, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(isFinished ? Color.red : Color.primary)
                 .scaleEffect(pulse ? 1.06 : 1.0)
                 .animation(.easeInOut(duration: 0.55), value: pulse)
-                .frame(minWidth: 54)
-
-            Spacer(minLength: 2)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
 
             // Reset
             Button(action: onReset) {
@@ -377,9 +393,54 @@ struct CompactTimerView: View {
             .buttonStyle(.plain)
             .help(isRunning ? "Pause" : "Start")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Scroll wheel / trackpad: adjust time when not running
+        .background(
+            ScrollWheelCatcher(onScroll: onScrollDelta)
+        )
+    }
+}
+
+// MARK: - Catch macOS scroll wheel / trackpad in the compact window
+struct ScrollWheelCatcher: NSViewRepresentable {
+    let onScroll: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> ScrollWheelNSView {
+        let view = ScrollWheelNSView()
+        view.onScroll = onScroll
+        return view
+    }
+
+    func updateNSView(_ nsView: ScrollWheelNSView, context: Context) {
+        nsView.onScroll = onScroll
+    }
+
+    final class ScrollWheelNSView: NSView {
+        var onScroll: ((CGFloat) -> Void)?
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func scrollWheel(with event: NSEvent) {
+            // Use precise deltas when available (trackpad), else line-based
+            let dy: CGFloat
+            if event.hasPreciseScrollingDeltas {
+                dy = event.scrollingDeltaY
+            } else {
+                dy = event.scrollingDeltaY * 10
+            }
+            // Threshold so tiny trackpad noise doesn't fire constantly
+            if abs(dy) >= 1 {
+                onScroll?(dy)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Ensure we can receive scroll events
+            window?.makeFirstResponder(self)
+        }
     }
 }
 
@@ -423,14 +484,14 @@ struct DigitalDisplay: View {
     }
 }
 
-// MARK: - Time Picker
+// MARK: - Time Picker (keyboard numbers + stepper arrows)
 struct TimePickerView: View {
     @Binding var hours: Int
     @Binding var minutes: Int
     @Binding var seconds: Int
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             pickerColumn(title: "Hours", value: $hours, range: 0...23)
             pickerColumn(title: "Minutes", value: $minutes, range: 0...59)
             pickerColumn(title: "Seconds", value: $seconds, range: 0...59)
@@ -444,16 +505,104 @@ struct TimePickerView: View {
     }
 
     private func pickerColumn(title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            Stepper(value: value, in: range) {
-                Text(String(format: "%02d", value.wrappedValue))
-                    .font(.title3.monospacedDigit().weight(.medium))
-                    .frame(minWidth: 36)
+
+            HStack(spacing: 4) {
+                // Typeable field (keyboard numbers)
+                NumberTextField(value: value, range: range)
+                    .frame(width: 44, height: 28)
+
+                // Arrow steppers
+                VStack(spacing: 2) {
+                    Button {
+                        if value.wrappedValue < range.upperBound {
+                            value.wrappedValue += 1
+                        }
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 20, height: 14)
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button {
+                        if value.wrappedValue > range.lowerBound {
+                            value.wrappedValue -= 1
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 20, height: 14)
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
-            .labelsHidden()
+        }
+    }
+}
+
+// MARK: - Number-only text field that accepts keyboard digits
+struct NumberTextField: NSViewRepresentable {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: String(format: "%02d", value))
+        field.alignment = .center
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        field.isBordered = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.delegate = context.coordinator
+        field.focusRingType = .default
+        field.placeholderString = "00"
+        // Restrict to digits via formatter
+        let formatter = NumberFormatter()
+        formatter.allowsFloats = false
+        formatter.minimum = NSNumber(value: range.lowerBound)
+        formatter.maximum = NSNumber(value: range.upperBound)
+        field.formatter = formatter
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        let formatted = String(format: "%02d", value)
+        // Only update if different so we don't fight the user while typing
+        if nsView.stringValue != formatted && nsView.currentEditor() == nil {
+            nsView.stringValue = formatted
+        }
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: NumberTextField
+
+        init(_ parent: NumberTextField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            let digits = field.stringValue.filter(\.isNumber)
+            if let n = Int(digits) {
+                let clamped = min(max(n, parent.range.lowerBound), parent.range.upperBound)
+                parent.value = clamped
+            } else if digits.isEmpty {
+                parent.value = parent.range.lowerBound
+            }
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            // Normalize display to two digits when user leaves the field
+            field.stringValue = String(format: "%02d", parent.value)
         }
     }
 }
