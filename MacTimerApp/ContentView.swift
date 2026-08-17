@@ -10,12 +10,13 @@ struct ContentView: View {
     @State private var isFinished = false
     @State private var pulse = false
 
-    // Time pickers
-    @State private var selectedHours: Int = 0
-    @State private var selectedMinutes: Int = 5
-    @State private var selectedSeconds: Int = 0
+    // Time pickers (as strings so user can type)
+    @State private var hoursText: String = "00"
+    @State private var minutesText: String = "05"
+    @State private var secondsText: String = "00"
 
-    // Settings
+    // UI modes
+    @State private var isCompact = false
     @State private var showSettings = false
     @State private var isFloating = true
     @State private var isTransparent = true
@@ -26,7 +27,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // Background – transparent or solid
+            // Background
             if isTransparent {
                 VisualEffectBlur()
                     .opacity(opacity)
@@ -35,7 +36,7 @@ struct ContentView: View {
                 LinearGradient(
                     colors: [
                         Color(nsColor: .windowBackgroundColor),
-                        Color.accentColor.opacity(0.12)
+                        Color.accentColor.opacity(0.10)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -43,88 +44,122 @@ struct ContentView: View {
                 .ignoresSafeArea()
             }
 
-            VStack(spacing: 20) {
-                // Header with settings button
-                HStack {
-                    Text("Timer")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    Spacer()
-                    Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            showSettings.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(8)
-                            .background(Circle().fill(Color.primary.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 4)
-
-                // Analog Timer
-                AnalogTimerView(
-                    remaining: remainingSeconds,
-                    total: max(totalSeconds, 1),
-                    isRunning: isRunning,
-                    isFinished: isFinished
-                )
-                .frame(width: 240, height: 240)
-                .padding(.vertical, 4)
-
-                // Digital Display
-                DigitalDisplay(
+            if isCompact {
+                // ── Compact Mode: only digital countdown ──
+                CompactTimerView(
                     remainingSeconds: remainingSeconds,
+                    isRunning: isRunning,
                     isFinished: isFinished,
-                    pulse: pulse
-                )
-
-                // Time setters (only when not running)
-                if !isRunning {
-                    TimePickerView(
-                        hours: $selectedHours,
-                        minutes: $selectedMinutes,
-                        seconds: $selectedSeconds
-                    )
-                    .onChange(of: selectedHours) { _ in updateTotalFromPickers() }
-                    .onChange(of: selectedMinutes) { _ in updateTotalFromPickers() }
-                    .onChange(of: selectedSeconds) { _ in updateTotalFromPickers() }
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-
-                // Control Buttons
-                ControlButtons(
-                    isRunning: isRunning,
-                    remainingSeconds: remainingSeconds,
+                    pulse: pulse,
                     onStartPause: toggleStartPause,
-                    onReset: resetTimer
+                    onReset: resetTimer,
+                    onExpand: {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                            isCompact = false
+                        }
+                    }
                 )
+            } else {
+                // ── Full Mode ──
+                VStack(spacing: 18) {
+                    // Header
+                    HStack {
+                        Text("Timer")
+                            .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        Spacer()
 
-                // Settings Panel
-                if showSettings {
-                    SettingsPanel(
-                        isFloating: $isFloating,
-                        isTransparent: $isTransparent,
-                        opacity: $opacity
+                        // Compact button
+                        Button {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                                isCompact = true
+                            }
+                        } label: {
+                            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(7)
+                                .background(Circle().fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Minimize to digital only")
+
+                        // Settings button
+                        Button {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showSettings.toggle()
+                            }
+                        } label: {
+                            Image(systemName: showSettings ? "gearshape.fill" : "gearshape")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(7)
+                                .background(Circle().fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Settings")
+                    }
+
+                    // Analog
+                    AnalogTimerView(
+                        remaining: remainingSeconds,
+                        total: max(totalSeconds, 1),
+                        isRunning: isRunning,
+                        isFinished: isFinished
                     )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onChange(of: isFloating) { newValue in
-                        applyFloating(newValue)
-                    }
-                    .onChange(of: isTransparent) { newValue in
-                        applyTransparency(newValue)
-                    }
-                    .onChange(of: opacity) { _ in
-                        applyTransparency(isTransparent)
-                    }
-                }
+                    .frame(width: 240, height: 240)
 
-                Spacer(minLength: 8)
+                    // Digital
+                    DigitalDisplay(
+                        remainingSeconds: remainingSeconds,
+                        isFinished: isFinished,
+                        pulse: pulse
+                    )
+
+                    // Time setters
+                    if !isRunning {
+                        TimePickerView(
+                            hours: $selectedHours,
+                            minutes: $selectedMinutes,
+                            seconds: $selectedSeconds
+                        )
+                        .onChange(of: selectedHours) { _ in updateTotalFromPickers() }
+                        .onChange(of: selectedMinutes) { _ in updateTotalFromPickers() }
+                        .onChange(of: selectedSeconds) { _ in updateTotalFromPickers() }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+
+                    // Buttons
+                    ControlButtons(
+                        isRunning: isRunning,
+                        remainingSeconds: remainingSeconds,
+                        onStartPause: toggleStartPause,
+                        onReset: resetTimer
+                    )
+
+                    // Settings
+                    if showSettings {
+                        SettingsPanel(
+                            isFloating: $isFloating,
+                            isTransparent: $isTransparent,
+                            opacity: $opacity
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onChange(of: isFloating) { newValue in
+                            applyFloating(newValue)
+                        }
+                        .onChange(of: isTransparent) { newValue in
+                            applyTransparency(newValue)
+                        }
+                        .onChange(of: opacity) { _ in
+                            applyTransparency(isTransparent)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
         }
         .onAppear {
             selectedHours = totalSeconds / 3600
@@ -211,8 +246,6 @@ struct ContentView: View {
         selectedSeconds = totalSeconds % 60
     }
 
-    // MARK: - Window helpers
-
     private func applyFloating(_ floating: Bool) {
         DispatchQueue.main.async {
             if let window = NSApplication.shared.windows.first {
@@ -226,13 +259,12 @@ struct ContentView: View {
             if let window = NSApplication.shared.windows.first {
                 window.isOpaque = !transparent
                 window.backgroundColor = transparent ? .clear : NSColor.windowBackgroundColor
-                window.hasShadow = true
             }
         }
     }
 }
 
-// MARK: - Visual Effect (blur / glass)
+// MARK: - Visual Effect Blur
 struct VisualEffectBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -272,7 +304,7 @@ struct DigitalDisplay: View {
     }
 }
 
-// MARK: - Time Picker (Hours + Minutes + Seconds)
+// MARK: - Time Picker
 struct TimePickerView: View {
     @Binding var hours: Int
     @Binding var minutes: Int
@@ -371,7 +403,7 @@ struct SettingsPanel: View {
     }
 }
 
-// MARK: - Analog Timer View
+// MARK: - Analog Timer
 struct AnalogTimerView: View {
     let remaining: Int
     let total: Int
@@ -394,11 +426,9 @@ struct AnalogTimerView: View {
             let radius = size / 2 - 8
 
             ZStack {
-                // Outer ring
                 Circle()
                     .stroke(Color.primary.opacity(0.08), lineWidth: 12)
 
-                // Progress arc
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(
@@ -414,7 +444,6 @@ struct AnalogTimerView: View {
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.95), value: remaining)
 
-                // Tick marks
                 ForEach(0..<60) { i in
                     let isMajor = i % 5 == 0
                     RoundedRectangle(cornerRadius: 1)
@@ -424,12 +453,10 @@ struct AnalogTimerView: View {
                         .rotationEffect(.degrees(Double(i) * 6))
                 }
 
-                // Center hub
                 Circle()
                     .fill(Color.primary.opacity(0.75))
                     .frame(width: 10, height: 10)
 
-                // Hand
                 Capsule()
                     .fill(isFinished ? Color.red : Color.accentColor)
                     .frame(width: 3.5, height: radius - 28)
@@ -438,7 +465,6 @@ struct AnalogTimerView: View {
                     .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
                     .animation(isRunning ? .linear(duration: 1) : .default, value: remaining)
 
-                // Tip
                 Circle()
                     .fill(isFinished ? Color.red : Color.accentColor)
                     .frame(width: 7, height: 7)
