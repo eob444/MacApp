@@ -6,9 +6,10 @@ struct MacTimerAppApp: App {
         WindowGroup {
             ContentView()
                 .frame(minWidth: 420, minHeight: 620)
+                .frame(idealWidth: 480, idealHeight: 680)
         }
         .windowStyle(.titleBar)
-        .windowResizability(.contentSize)
-        .defaultSize(width: 480, height: 680)
+        // Note: .windowResizability and .defaultSize require macOS 13+
+        // We avoid them so the app runs on Monterey 12
     }
 }
