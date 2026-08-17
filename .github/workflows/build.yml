@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13         # has Xcode, free for public repos
+    runs-on: macos-15-intel         # has Xcode, free for public repos
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
