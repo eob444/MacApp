@@ -3,34 +3,86 @@ import Combine
 import AppKit
 
 struct ContentView: View {
-    // MARK: - Timer State
-    @State private var totalSeconds: Int = 5 * 60
-    @State private var remainingSeconds: Int = 5 * 60
-    @State private var isRunning = false
-    @State private var isFinished = false
-    @State private var pulse = false
+    @EnvironmentObject private var tm: TimerManager
 
-    // Time pickers
-    @State private var selectedHours: Int = 0
-    @State private var selectedMinutes: Int = 5
-    @State private var selectedSeconds: Int = 0
-
-    // UI modes
-    @State private var isCompact = false
-    @State private var showSettings = false
-    @State private var isFloating = true
-    @State private var isTransparent = true
-    @State private var opacity: Double = 0.92
-
-    // Timer
-    @State private var timerCancellable: AnyCancellable?
+    @State private var showAddSession = false
+    @State private var newSessionName = ""
+    @State private var newSessionMinutes = 25
 
     var body: some View {
         ZStack {
-            // Background
-            if isTransparent {
+            background
+
+            if tm.isCompact {
+                CompactTimerView(
+                    remainingSeconds: tm.displaySeconds,
+                    isRunning: tm.isRunning,
+                    isFinished: tm.isFinished,
+                    pulse: tm.pulse,
+                    onStartPause: { tm.toggleStartPause() },
+                    onReset: { tm.resetTimer() },
+                    onExpand: {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                            tm.isCompact = false
+                        }
+                    },
+                    onScrollDelta: { tm.adjustByScroll(delta: $0) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                fullMode
+            }
+        }
+        .preferredColorScheme(tm.appearance.colorScheme)
+        .tint(tm.accent == .system ? Color.accentColor : tm.accent.color)
+        .onAppear {
+            tm.applyFloating(tm.isFloating)
+            tm.applyTransparency(tm.isTransparent)
+            tm.applyAppearance()
+            if tm.isCompact {
+                tm.resizeWindow(compact: true)
+            }
+            tm.updateDockTile()
+        }
+        .onChange(of: tm.isCompact) { compact in
+            tm.resizeWindow(compact: compact)
+            tm.persistSettings()
+        }
+        .onChange(of: tm.isFloating) { v in
+            tm.applyFloating(v)
+            tm.persistSettings()
+        }
+        .onChange(of: tm.isTransparent) { v in
+            tm.applyTransparency(v)
+            tm.persistSettings()
+        }
+        .onChange(of: tm.opacity) { _ in
+            tm.applyTransparency(tm.isTransparent)
+            tm.persistSettings()
+        }
+        .alert("Time's Up!", isPresented: Binding(
+            get: { tm.isFinished },
+            set: { if !$0 { tm.dismissFinished() } }
+        )) {
+            Button("OK", role: .cancel) { tm.dismissFinished() }
+            Button("Reset") { tm.resetTimer() }
+        } message: {
+            Text("Your timer has finished.")
+        }
+        .sheet(isPresented: $showAddSession) {
+            addSessionSheet
+        }
+        .sheet(isPresented: $tm.showHistory) {
+            HistoryView()
+                .environmentObject(tm)
+        }
+    }
+
+    private var background: some View {
+        Group {
+            if tm.isTransparent {
                 VisualEffectBlur()
-                    .opacity(opacity)
+                    .opacity(tm.opacity)
                     .ignoresSafeArea()
             } else {
                 LinearGradient(
@@ -43,289 +95,315 @@ struct ContentView: View {
                 )
                 .ignoresSafeArea()
             }
+        }
+    }
 
-            if isCompact {
-                // ── Compact Mode: tiny floating bar ──
-                CompactTimerView(
-                    remainingSeconds: remainingSeconds,
-                    isRunning: isRunning,
-                    isFinished: isFinished,
-                    pulse: pulse,
-                    onStartPause: toggleStartPause,
-                    onReset: resetTimer,
-                    onExpand: {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
-                            isCompact = false
-                        }
-                    },
-                    onScrollDelta: { delta in
-                        // Scroll only adjusts time when not running
-                        guard !isRunning else { return }
-                        adjustTimeByScroll(delta: delta)
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                // ── Full Mode ──
-                VStack(spacing: 18) {
-                    // Header
-                    HStack {
-                        Text("Timer")
-                            .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        Spacer()
+    private var fullMode: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                header
+                sessionsRow
 
-                        // Compact button
-                        Button {
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
-                                isCompact = true
-                            }
-                        } label: {
-                            Image(systemName: "arrow.down.right.and.arrow.up.left")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(7)
-                                .background(Circle().fill(Color.primary.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Minimize to digital only")
-
-                        // Settings button
-                        Button {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                showSettings.toggle()
-                            }
-                        } label: {
-                            Image(systemName: showSettings ? "gearshape.fill" : "gearshape")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(7)
-                                .background(Circle().fill(Color.primary.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Settings")
-                    }
-
-                    // Analog
-                    AnalogTimerView(
-                        remaining: remainingSeconds,
-                        total: max(totalSeconds, 1),
-                        isRunning: isRunning,
-                        isFinished: isFinished
-                    )
-                    .frame(width: 240, height: 240)
-
-                    // Digital
-                    DigitalDisplay(
-                        remainingSeconds: remainingSeconds,
-                        isFinished: isFinished,
-                        pulse: pulse
-                    )
-
-                    // Time setters (keyboard + arrows)
-                    if !isRunning {
-                        TimePickerView(
-                            hours: $selectedHours,
-                            minutes: $selectedMinutes,
-                            seconds: $selectedSeconds
-                        )
-                        .onChange(of: selectedHours) { _ in updateTotalFromPickers() }
-                        .onChange(of: selectedMinutes) { _ in updateTotalFromPickers() }
-                        .onChange(of: selectedSeconds) { _ in updateTotalFromPickers() }
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-
-                    // Buttons
-                    ControlButtons(
-                        isRunning: isRunning,
-                        remainingSeconds: remainingSeconds,
-                        onStartPause: toggleStartPause,
-                        onReset: resetTimer
-                    )
-
-                    // Settings
-                    if showSettings {
-                        SettingsPanel(
-                            isFloating: $isFloating,
-                            isTransparent: $isTransparent,
-                            opacity: $opacity
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onChange(of: isFloating) { newValue in
-                            applyFloating(newValue)
-                        }
-                        .onChange(of: isTransparent) { newValue in
-                            applyTransparency(newValue)
-                        }
-                        .onChange(of: opacity) { _ in
-                            applyTransparency(isTransparent)
-                        }
-                    }
-
-                    Spacer(minLength: 4)
+                if tm.todayCompletedCount > 0 {
+                    todayStatsBanner
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 16)
-            }
-        }
-        .onAppear {
-            selectedHours = totalSeconds / 3600
-            selectedMinutes = (totalSeconds % 3600) / 60
-            selectedSeconds = totalSeconds % 60
-            remainingSeconds = totalSeconds
-            applyFloating(isFloating)
-            applyTransparency(isTransparent)
-            resizeWindow(compact: isCompact)
-        }
-        .onChange(of: isCompact) { compact in
-            resizeWindow(compact: compact)
-        }
-        .alert("Time's Up!", isPresented: $isFinished) {
-            Button("OK", role: .cancel) {
-                isFinished = false
-                pulse = false
-            }
-            Button("Reset") { resetTimer() }
-        } message: {
-            Text("Your timer has finished.")
-        }
-    }
 
-    // MARK: - Logic
+                modeToggle
 
-    private func updateTotalFromPickers() {
-        totalSeconds = selectedHours * 3600 + selectedMinutes * 60 + selectedSeconds
-        remainingSeconds = totalSeconds
-    }
-
-    /// Scroll up = add time, scroll down = subtract (1 second per notch by default)
-    private func adjustTimeByScroll(delta: CGFloat) {
-        // Positive delta (scroll up) increases time
-        let step = delta > 0 ? 1 : -1
-        var newTotal = totalSeconds + step
-        newTotal = max(0, min(newTotal, 23 * 3600 + 59 * 60 + 59))
-        totalSeconds = newTotal
-        remainingSeconds = newTotal
-        selectedHours = newTotal / 3600
-        selectedMinutes = (newTotal % 3600) / 60
-        selectedSeconds = newTotal % 60
-    }
-
-    private func toggleStartPause() {
-        if isRunning {
-            stopTimer()
-        } else {
-            if remainingSeconds <= 0 {
-                remainingSeconds = totalSeconds
-            }
-            startTimer()
-        }
-    }
-
-    private func startTimer() {
-        guard remainingSeconds > 0 else { return }
-        isRunning = true
-        isFinished = false
-        pulse = false
-        timerCancellable?.cancel()
-
-        timerCancellable = Timer.publish(every: 1.0, on: .main, in: .common)
-            .autoconnect()
-            .sink { _ in
-                tick()
-            }
-    }
-
-    private func stopTimer() {
-        isRunning = false
-        timerCancellable?.cancel()
-        timerCancellable = nil
-    }
-
-    private func tick() {
-        if remainingSeconds > 0 {
-            remainingSeconds -= 1
-            if remainingSeconds == 0 {
-                finishTimer()
-            }
-        }
-    }
-
-    private func finishTimer() {
-        stopTimer()
-        isFinished = true
-        withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
-            pulse = true
-        }
-        NSSound(named: "Glass")?.play()
-    }
-
-    private func resetTimer() {
-        stopTimer()
-        remainingSeconds = totalSeconds
-        isFinished = false
-        pulse = false
-        selectedHours = totalSeconds / 3600
-        selectedMinutes = (totalSeconds % 3600) / 60
-        selectedSeconds = totalSeconds % 60
-    }
-
-    private func applyFloating(_ floating: Bool) {
-        DispatchQueue.main.async {
-            if let window = NSApplication.shared.windows.first {
-                window.level = floating ? .floating : .normal
-            }
-        }
-    }
-
-    private func applyTransparency(_ transparent: Bool) {
-        DispatchQueue.main.async {
-            if let window = NSApplication.shared.windows.first {
-                window.isOpaque = !transparent
-                window.backgroundColor = transparent ? .clear : NSColor.windowBackgroundColor
-            }
-        }
-    }
-
-    /// Shrink to a tiny floating bar when compact; restore full size when expanded.
-    private func resizeWindow(compact: Bool) {
-        DispatchQueue.main.async {
-            guard let window = NSApplication.shared.windows.first else { return }
-
-            let compactSize = NSSize(width: 220, height: 48)
-            let fullSize = NSSize(width: 440, height: 640)
-
-            if compact {
-                window.minSize = compactSize
-                window.maxSize = NSSize(width: 400, height: 80)
-                let frame = window.frame
-                let newOrigin = NSPoint(
-                    x: frame.origin.x,
-                    y: frame.origin.y + frame.size.height - compactSize.height
+                AnalogTimerView(
+                    remaining: tm.isStopwatch ? tm.elapsedSeconds : tm.remainingSeconds,
+                    total: max(tm.isStopwatch ? max(tm.elapsedSeconds, 1) : tm.totalSeconds, 1),
+                    isRunning: tm.isRunning,
+                    isFinished: tm.isFinished,
+                    isStopwatch: tm.isStopwatch
                 )
-                window.setFrame(
-                    NSRect(origin: newOrigin, size: compactSize),
-                    display: true,
-                    animate: true
+                .frame(width: 220, height: 220)
+
+                DigitalDisplay(
+                    remainingSeconds: tm.displaySeconds,
+                    isFinished: tm.isFinished,
+                    pulse: tm.pulse
                 )
-            } else {
-                window.minSize = NSSize(width: 380, height: 520)
-                window.maxSize = NSSize(width: 10000, height: 10000)
-                let frame = window.frame
-                let newOrigin = NSPoint(
-                    x: frame.origin.x,
-                    y: frame.origin.y + frame.size.height - fullSize.height
+
+                if !tm.isRunning && !tm.isStopwatch {
+                    presetsRow
+                }
+
+                if !tm.isRunning && !tm.isStopwatch {
+                    TimePickerView(
+                        hours: $tm.selectedHours,
+                        minutes: $tm.selectedMinutes,
+                        seconds: $tm.selectedSeconds
+                    )
+                    .onChange(of: tm.selectedHours) { _ in tm.updateTotalFromPickers() }
+                    .onChange(of: tm.selectedMinutes) { _ in tm.updateTotalFromPickers() }
+                    .onChange(of: tm.selectedSeconds) { _ in tm.updateTotalFromPickers() }
+                }
+
+                ControlButtons(
+                    isRunning: tm.isRunning,
+                    remainingSeconds: tm.remainingSeconds,
+                    onStartPause: { tm.toggleStartPause() },
+                    onReset: { tm.resetTimer() }
                 )
-                window.setFrame(
-                    NSRect(origin: newOrigin, size: fullSize),
-                    display: true,
-                    animate: true
+
+                Text("Space start/pause · R reset · M compact · ⌘1–8 presets")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
+                if tm.showSettings {
+                    SettingsPanel(
+                        isFloating: $tm.isFloating,
+                        isTransparent: $tm.isTransparent,
+                        opacity: $tm.opacity,
+                        repeatAlert: $tm.repeatAlert,
+                        appearance: $tm.appearance,
+                        accent: $tm.accent
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Timer")
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+            Spacer()
+
+            Button {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                    tm.isCompact = true
+                }
+            } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(7)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .help("Minimize to digital only (M)")
+
+            Button {
+                tm.showHistory = true
+            } label: {
+                Image(systemName: "chart.bar.fill")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(7)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .help("History & stats")
+
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    tm.showSettings.toggle()
+                }
+            } label: {
+                Image(systemName: tm.showSettings ? "gearshape.fill" : "gearshape")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(7)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .help("Settings")
+        }
+    }
+
+    private var sessionsRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Sessions")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    newSessionName = ""
+                    newSessionMinutes = max(1, tm.totalSeconds / 60)
+                    showAddSession = true
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .help("Add session")
+                .disabled(tm.isRunning)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(tm.sessions) { session in
+                        SessionChip(
+                            session: session,
+                            isActive: session.id == tm.activeSessionId,
+                            disabled: tm.isRunning,
+                            onSelect: { tm.selectSession(session) },
+                            onDelete: { tm.deleteSession(session) }
+                        )
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+    }
+
+    private var addSessionSheet: some View {
+        VStack(spacing: 16) {
+            Text("New Session")
+                .font(.headline)
+
+            TextField("Name (e.g. Focus)", text: $newSessionName)
+                .textFieldStyle(.roundedBorder)
+
+            HStack {
+                Text("Minutes:")
+                Stepper(value: $newSessionMinutes, in: 1...180) {
+                    Text("\(newSessionMinutes) min")
+                        .monospacedDigit()
+                }
+            }
+
+            HStack {
+                Button("Cancel") { showAddSession = false }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Add") {
+                    tm.addSession(name: newSessionName, seconds: newSessionMinutes * 60)
+                    showAddSession = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(newSessionMinutes < 1)
+            }
+        }
+        .padding(24)
+        .frame(width: 320)
+    }
+
+    private var presetsRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Presets")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(TimePreset.all) { preset in
+                    Button {
+                        tm.applyPreset(preset.seconds)
+                    } label: {
+                        Text(preset.label)
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(tm.totalSeconds == preset.seconds
+                                          ? Color.accentColor.opacity(0.25)
+                                          : Color.primary.opacity(0.08))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var todayStatsBanner: some View {
+        Button {
+            tm.showHistory = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "flame.fill")
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Today: \(tm.todayCompletedCount) session\(tm.todayCompletedCount == 1 ? "" : "s") · \(TimerManager.format(tm.todayTotalSeconds))")
+                        .font(.system(size: 12, weight: .medium))
+                    if let top = tm.todaySummaryByName.first {
+                        Text("\(top.count)× \(top.name)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.orange.opacity(0.12))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var modeToggle: some View {
+        Picker("Mode", selection: Binding(
+            get: { tm.isStopwatch },
+            set: { tm.setStopwatchMode($0) }
+        )) {
+            Text("Countdown").tag(false)
+            Text("Stopwatch").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .disabled(tm.isRunning)
+        .help("Switch between countdown timer and stopwatch")
+    }
+}
+
+struct SessionChip: View {
+    let session: TimerSession
+    let isActive: Bool
+    let disabled: Bool
+    let onSelect: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onSelect) {
+                VStack(spacing: 2) {
+                    Text(session.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Text(TimerManager.format(session.totalSeconds))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isActive ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.08))
                 )
             }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+
+            Button(action: onDelete) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .help("Delete session")
         }
     }
 }
 
-// MARK: - Compact Timer View
 struct CompactTimerView: View {
     let remainingSeconds: Int
     let isRunning: Bool
@@ -337,19 +415,11 @@ struct CompactTimerView: View {
     let onScrollDelta: (CGFloat) -> Void
 
     private var timeString: String {
-        let h = remainingSeconds / 3600
-        let m = (remainingSeconds % 3600) / 60
-        let s = remainingSeconds % 60
-        if h > 0 {
-            return String(format: "%02d:%02d:%02d", h, m, s)
-        } else {
-            return String(format: "%02d:%02d", m, s)
-        }
+        TimerManager.format(remainingSeconds)
     }
 
     var body: some View {
         HStack(spacing: 6) {
-            // Expand button (left)
             Button(action: onExpand) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 10, weight: .medium))
@@ -358,19 +428,17 @@ struct CompactTimerView: View {
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
-            .help("Expand to full view")
+            .help("Expand (M)")
 
-            // Digital countdown — centered in remaining space
             Text(timeString)
                 .font(.system(size: 18, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(isFinished ? Color.red : Color.primary)
                 .scaleEffect(pulse ? 1.06 : 1.0)
-                .animation(.easeInOut(duration: 0.55), value: pulse)
+                .animation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true), value: pulse)
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
 
-            // Reset
             Button(action: onReset) {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.system(size: 11, weight: .medium))
@@ -379,10 +447,9 @@ struct CompactTimerView: View {
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
-            .help("Reset")
+            .help("Reset (R)")
             .disabled(isRunning && remainingSeconds > 0)
 
-            // Start / Pause
             Button(action: onStartPause) {
                 Image(systemName: isRunning ? "pause.fill" : "play.fill")
                     .font(.system(size: 11, weight: .semibold))
@@ -391,19 +458,15 @@ struct CompactTimerView: View {
                     .background(Circle().fill(isRunning ? Color.orange : Color.accentColor))
             }
             .buttonStyle(.plain)
-            .help(isRunning ? "Pause" : "Start")
+            .help(isRunning ? "Pause (Space)" : "Start (Space)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Scroll wheel / trackpad: adjust time when not running
-        .background(
-            ScrollWheelCatcher(onScroll: onScrollDelta)
-        )
+        .background(ScrollWheelCatcher(onScroll: onScrollDelta))
     }
 }
 
-// MARK: - Catch macOS scroll wheel / trackpad in the compact window
 struct ScrollWheelCatcher: NSViewRepresentable {
     let onScroll: (CGFloat) -> Void
 
@@ -419,32 +482,25 @@ struct ScrollWheelCatcher: NSViewRepresentable {
 
     final class ScrollWheelNSView: NSView {
         var onScroll: ((CGFloat) -> Void)?
-
         override var acceptsFirstResponder: Bool { true }
 
         override func scrollWheel(with event: NSEvent) {
-            // Use precise deltas when available (trackpad), else line-based
             let dy: CGFloat
             if event.hasPreciseScrollingDeltas {
                 dy = event.scrollingDeltaY
             } else {
                 dy = event.scrollingDeltaY * 10
             }
-            // Threshold so tiny trackpad noise doesn't fire constantly
-            if abs(dy) >= 1 {
-                onScroll?(dy)
-            }
+            if abs(dy) >= 1 { onScroll?(dy) }
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            // Ensure we can receive scroll events
             window?.makeFirstResponder(self)
         }
     }
 }
 
-// MARK: - Visual Effect Blur
 struct VisualEffectBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -456,35 +512,27 @@ struct VisualEffectBlur: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-// MARK: - Digital Display
 struct DigitalDisplay: View {
     let remainingSeconds: Int
     let isFinished: Bool
     let pulse: Bool
 
-    private var timeString: String {
-        let h = remainingSeconds / 3600
-        let m = (remainingSeconds % 3600) / 60
-        let s = remainingSeconds % 60
-        if h > 0 {
-            return String(format: "%02d:%02d:%02d", h, m, s)
-        } else {
-            return String(format: "%02d:%02d", m, s)
-        }
-    }
-
     var body: some View {
-        Text(timeString)
-            .font(.system(size: 52, weight: .light, design: .monospaced))
+        Text(TimerManager.format(remainingSeconds))
+            .font(.system(size: 48, weight: .light, design: .monospaced))
             .monospacedDigit()
             .foregroundStyle(isFinished ? Color.red : Color.primary)
             .scaleEffect(pulse ? 1.05 : 1.0)
-            .animation(.easeInOut(duration: 0.55), value: pulse)
+            .animation(
+                pulse
+                    ? .easeInOut(duration: 0.55).repeatForever(autoreverses: true)
+                    : .default,
+                value: pulse
+            )
             .padding(.vertical, 2)
     }
 }
 
-// MARK: - Time Picker (keyboard numbers + stepper arrows)
 struct TimePickerView: View {
     @Binding var hours: Int
     @Binding var minutes: Int
@@ -511,16 +559,12 @@ struct TimePickerView: View {
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 4) {
-                // Typeable field (keyboard numbers)
                 NumberTextField(value: value, range: range)
                     .frame(width: 44, height: 28)
 
-                // Arrow steppers
                 VStack(spacing: 2) {
                     Button {
-                        if value.wrappedValue < range.upperBound {
-                            value.wrappedValue += 1
-                        }
+                        if value.wrappedValue < range.upperBound { value.wrappedValue += 1 }
                     } label: {
                         Image(systemName: "chevron.up")
                             .font(.system(size: 9, weight: .bold))
@@ -529,9 +573,7 @@ struct TimePickerView: View {
                     .buttonStyle(.borderless)
 
                     Button {
-                        if value.wrappedValue > range.lowerBound {
-                            value.wrappedValue -= 1
-                        }
+                        if value.wrappedValue > range.lowerBound { value.wrappedValue -= 1 }
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .bold))
@@ -544,14 +586,11 @@ struct TimePickerView: View {
     }
 }
 
-// MARK: - Number-only text field that accepts keyboard digits
 struct NumberTextField: NSViewRepresentable {
     @Binding var value: Int
     let range: ClosedRange<Int>
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: String(format: "%02d", value))
@@ -563,7 +602,6 @@ struct NumberTextField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.focusRingType = .default
         field.placeholderString = "00"
-        // Restrict to digits via formatter
         let formatter = NumberFormatter()
         formatter.allowsFloats = false
         formatter.minimum = NSNumber(value: range.lowerBound)
@@ -574,7 +612,6 @@ struct NumberTextField: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
         let formatted = String(format: "%02d", value)
-        // Only update if different so we don't fight the user while typing
         if nsView.stringValue != formatted && nsView.currentEditor() == nil {
             nsView.stringValue = formatted
         }
@@ -583,17 +620,13 @@ struct NumberTextField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: NumberTextField
-
-        init(_ parent: NumberTextField) {
-            self.parent = parent
-        }
+        init(_ parent: NumberTextField) { self.parent = parent }
 
         func controlTextDidChange(_ obj: Notification) {
             guard let field = obj.object as? NSTextField else { return }
             let digits = field.stringValue.filter(\.isNumber)
             if let n = Int(digits) {
-                let clamped = min(max(n, parent.range.lowerBound), parent.range.upperBound)
-                parent.value = clamped
+                parent.value = min(max(n, parent.range.lowerBound), parent.range.upperBound)
             } else if digits.isEmpty {
                 parent.value = parent.range.lowerBound
             }
@@ -601,13 +634,11 @@ struct NumberTextField: NSViewRepresentable {
 
         func controlTextDidEndEditing(_ obj: Notification) {
             guard let field = obj.object as? NSTextField else { return }
-            // Normalize display to two digits when user leaves the field
             field.stringValue = String(format: "%02d", parent.value)
         }
     }
 }
 
-// MARK: - Control Buttons
 struct ControlButtons: View {
     let isRunning: Bool
     let remainingSeconds: Int
@@ -640,11 +671,13 @@ struct ControlButtons: View {
     }
 }
 
-// MARK: - Settings Panel
 struct SettingsPanel: View {
     @Binding var isFloating: Bool
     @Binding var isTransparent: Bool
     @Binding var opacity: Double
+    @Binding var repeatAlert: Bool
+    @Binding var appearance: AppAppearance
+    @Binding var accent: AccentChoice
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -653,6 +686,7 @@ struct SettingsPanel: View {
 
             Toggle("Always on Top (Floating)", isOn: $isFloating)
             Toggle("Transparent / Glass Window", isOn: $isTransparent)
+            Toggle("Repeat alert until dismissed", isOn: $repeatAlert)
 
             if isTransparent {
                 VStack(alignment: .leading, spacing: 4) {
@@ -662,6 +696,51 @@ struct SettingsPanel: View {
                     Slider(value: $opacity, in: 0.5...1.0, step: 0.05)
                 }
             }
+
+            Divider()
+
+            Text("Appearance")
+                .font(.subheadline.weight(.semibold))
+
+            Picker("Theme", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: appearance) { _ in
+                TimerManager.shared.applyAppearance()
+                TimerManager.shared.persistSettings()
+            }
+
+            Text("Accent color")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 8) {
+                ForEach(AccentChoice.allCases) { choice in
+                    Button {
+                        accent = choice
+                        TimerManager.shared.updateDockTile()
+                        TimerManager.shared.persistSettings()
+                    } label: {
+                        Circle()
+                            .fill(choice == .system ? Color.accentColor : choice.color)
+                            .frame(width: 24, height: 24)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.primary, lineWidth: accent == choice ? 2 : 0)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(choice.label)
+                }
+            }
+
+            Text("Global shortcuts need Accessibility access:\nSystem Settings → Privacy & Security → Accessibility")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .background(
@@ -671,21 +750,27 @@ struct SettingsPanel: View {
     }
 }
 
-// MARK: - Analog Timer
 struct AnalogTimerView: View {
     let remaining: Int
     let total: Int
     let isRunning: Bool
     let isFinished: Bool
+    var isStopwatch: Bool = false
 
     private var progress: Double {
+        if isStopwatch {
+            // Sweep hand based on seconds mod 60
+            return Double(remaining % 60) / 60.0
+        }
         guard total > 0 else { return 0 }
         return Double(remaining) / Double(total)
     }
 
     private var handAngle: Angle {
-        let fraction = 1.0 - progress
-        return .degrees(fraction * 360)
+        if isStopwatch {
+            return .degrees(Double(remaining % 60) / 60.0 * 360)
+        }
+        return .degrees((1.0 - progress) * 360)
     }
 
     var body: some View {
@@ -746,7 +831,163 @@ struct AnalogTimerView: View {
     }
 }
 
+// MARK: - History & Stats
+
+struct HistoryView: View {
+    @EnvironmentObject private var tm: TimerManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                Text("History & Stats")
+                    .font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding()
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    statsCards
+
+                    if !tm.todaySummaryByName.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Today by session")
+                                .font(.subheadline.weight(.semibold))
+                            ForEach(tm.todaySummaryByName, id: \.name) { item in
+                                HStack {
+                                    Text("\(item.count)× \(item.name)")
+                                    Spacer()
+                                    Text(TimerManager.format(item.seconds))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                                .font(.system(size: 13))
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Recent")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            if !tm.history.isEmpty {
+                                Button("Clear All", role: .destructive) {
+                                    tm.clearHistory()
+                                }
+                                .font(.caption)
+                            }
+                        }
+
+                        if tm.history.isEmpty {
+                            Text("No completed timers yet.\nFinish a countdown or reset a stopwatch to log it.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 24)
+                        } else {
+                            ForEach(tm.history.prefix(50)) { entry in
+                                HistoryRow(entry: entry)
+                            }
+                        }
+                    }
+                }
+                .padding()
+            }
+        }
+        .frame(minWidth: 360, minHeight: 420)
+    }
+
+    private var statsCards: some View {
+        HStack(spacing: 10) {
+            StatCard(title: "Today", value: "\(tm.todayCompletedCount)", subtitle: TimerManager.format(tm.todayTotalSeconds))
+            StatCard(title: "7 days", value: "\(tm.weekEntries.count)", subtitle: TimerManager.format(tm.weekTotalSeconds))
+            StatCard(title: "All time", value: "\(tm.history.count)", subtitle: TimerManager.format(tm.allTimeTotalSeconds))
+        }
+    }
+}
+
+struct StatCard: View {
+    let title: String
+    let value: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+            Text(subtitle)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.accentColor.opacity(0.12))
+        )
+    }
+}
+
+struct HistoryRow: View {
+    let entry: HistoryEntry
+
+    private var dateLabel: String {
+        let f = DateFormatter()
+        if Calendar.current.isDateInToday(entry.date) {
+            f.dateFormat = "HH:mm"
+            return "Today " + f.string(from: entry.date)
+        }
+        if Calendar.current.isDateInYesterday(entry.date) {
+            f.dateFormat = "HH:mm"
+            return "Yesterday " + f.string(from: entry.date)
+        }
+        f.dateFormat = "MMM d, HH:mm"
+        return f.string(from: entry.date)
+    }
+
+    var body: some View {
+        HStack {
+            Image(systemName: entry.wasStopwatch ? "stopwatch" : "timer")
+                .foregroundStyle(entry.wasStopwatch ? .orange : Color.accentColor)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.sessionName ?? (entry.wasStopwatch ? "Stopwatch" : "Timer"))
+                    .font(.system(size: 13, weight: .medium))
+                Text(dateLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(entry.durationLabel)
+                .font(.system(size: 13, design: .monospaced))
+                .monospacedDigit()
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+    }
+}
+
 #Preview {
     ContentView()
-        .frame(width: 440, height: 640)
+        .environmentObject(TimerManager.shared)
+        .frame(width: 440, height: 720)
 }
