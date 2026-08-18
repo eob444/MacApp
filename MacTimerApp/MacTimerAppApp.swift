@@ -63,11 +63,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
 
+        let m = TimerManager.shared
+        m.requestNotificationPermission()
+        m.setupDockTile()
+
         MenuBarController.shared.setup()
 
         DispatchQueue.main.async {
             if let window = NSApplication.shared.windows.first {
-                let m = TimerManager.shared
                 window.level = m.isFloating ? .floating : .normal
                 window.isOpaque = !m.isTransparent
                 window.backgroundColor = m.isTransparent ? .clear : NSColor.windowBackgroundColor

@@ -76,7 +76,7 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .system: return Color.accentColor
+        case .system: return .blue
         case .blue: return .blue
         case .purple: return .purple
         case .pink: return .pink
@@ -153,8 +153,8 @@ final class TimerManager: ObservableObject {
 
     private init() {
         loadPersisted()
-        requestNotificationPermission()
-        setupDockTile()
+        // Dock tile + notifications must wait until NSApp is ready
+        // (see AppDelegate.applicationDidFinishLaunching)
     }
 
     // MARK: - Display helpers
@@ -480,7 +480,7 @@ final class TimerManager: ObservableObject {
         updateDockTile()
     }
 
-    private func requestNotificationPermission() {
+    func requestNotificationPermission() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
@@ -505,16 +505,30 @@ final class TimerManager: ObservableObject {
 
     // MARK: - Dock progress
 
-    private func setupDockTile() {
-        let view = DockProgressView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
-        dockProgressView = view
-        NSApp.dockTile.contentView = view
-        updateDockTile()
+    /// Call from AppDelegate after NSApp is fully up.
+    func setupDockTile() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            guard NSApp != nil else { return }
+            if self.dockProgressView == nil {
+                let view = DockProgressView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
+                self.dockProgressView = view
+                NSApp.dockTile.contentView = view
+            }
+            self.updateDockTile()
+        }
     }
 
     func updateDockTile() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            guard NSApp != nil else { return }
+
+            if self.dockProgressView == nil {
+                // Not ready yet — skip quietly
+                return
+            }
+
             self.dockProgressView?.update(
                 progress: self.progressFraction,
                 isRunning: self.isRunning,
@@ -523,7 +537,7 @@ final class TimerManager: ObservableObject {
                 label: self.dockBadgeText,
                 accent: self.accent.nsColor
             )
-            // Badge: remaining minutes (countdown) or elapsed mm:ss shorthand
+
             if self.isStopwatch {
                 if self.elapsedSeconds > 0 {
                     NSApp.dockTile.badgeLabel = Self.format(self.elapsedSeconds)
@@ -531,10 +545,10 @@ final class TimerManager: ObservableObject {
                     NSApp.dockTile.badgeLabel = nil
                 }
             } else if self.isRunning || self.remainingSeconds != self.totalSeconds {
-                let mins = max(1, Int(ceil(Double(self.remainingSeconds) / 60.0)))
                 if self.isFinished {
                     NSApp.dockTile.badgeLabel = "!"
                 } else {
+                    let mins = max(1, Int(ceil(Double(self.remainingSeconds) / 60.0)))
                     NSApp.dockTile.badgeLabel = "\(mins)"
                 }
             } else {
